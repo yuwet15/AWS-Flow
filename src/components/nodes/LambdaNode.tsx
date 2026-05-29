@@ -1,6 +1,8 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Zap, ExternalLink } from 'lucide-react';
 import type { AWSComponent } from '../../types';
+import { useEnv } from '../../App';
+import { resolveAwsFunctionName, buildAwsUrl } from '../../utils/buildAwsUrl';
 
 interface LambdaNodeData {
   component?: AWSComponent;
@@ -10,6 +12,17 @@ interface LambdaNodeData {
 export function LambdaNode({ data, selected }: NodeProps) {
   const nodeData = data as LambdaNodeData;
   const component = nodeData.component;
+  const { activeEnv, envOverrides } = useEnv();
+
+  const resolvedUrl =
+    activeEnv && component
+      ? buildAwsUrl(
+          resolveAwsFunctionName(component, activeEnv, envOverrides),
+          component.kind,
+          activeEnv.awsRegion,
+          activeEnv.awsAccountId
+        )
+      : '';
 
   return (
     <div
@@ -30,13 +43,13 @@ export function LambdaNode({ data, selected }: NodeProps) {
               {component?.name ?? 'Lambda'}
             </span>
           </div>
-          {component?.awsUrl && (
+          {resolvedUrl && (
             <a
-              href={component.awsUrl}
+              href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="nodrag text-green-600 dark:text-green-300 hover:text-green-800 dark:hover:text-green-100 flex items-center"
-              title={`Abrir en AWS Console: ${component.awsUrl}`}
+              title={`Abrir en AWS Console: ${resolvedUrl}`}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >

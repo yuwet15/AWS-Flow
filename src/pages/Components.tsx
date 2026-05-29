@@ -7,7 +7,6 @@ import {
   Zap,
   Settings,
   Layers,
-  ExternalLink,
   ChevronDown,
   ChevronRight,
   X,
@@ -21,14 +20,18 @@ import {
   getFlows,
   getServices,
   createService,
+  getEnvNames,
+  setEnvName,
+  deleteEnvName,
+  getEnvironments,
 } from '../api';
-import type { AWSComponent, ComponentKind, FlowSummary } from '../types';
+import type { AWSComponent, ComponentKind, FlowSummary, Environment } from '../types';
 
 type FormData = {
   kind: ComponentKind;
   name: string;
   service: string;
-  awsUrl: string;
+  awsFunctionName: string;
   description: string;
 };
 
@@ -36,7 +39,7 @@ const emptyForm: FormData = {
   kind: 'lambda',
   name: '',
   service: '',
-  awsUrl: '',
+  awsFunctionName: '',
   description: '',
 };
 
@@ -44,12 +47,15 @@ export default function Components() {
   const [components, setComponents] = useState<AWSComponent[]>([]);
   const [flows, setFlows] = useState<FlowSummary[]>([]);
   const [services, setServices] = useState<string[]>([]);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<AWSComponent | null>(null);
+  // envOverrides[envId][compId] = name
+  const [envOverrides, setEnvOverrides] = useState<Record<string, Record<string, string>>>({});
 
   useEffect(() => {
     void loadAll();
@@ -57,10 +63,16 @@ export default function Components() {
 
   async function loadAll() {
     try {
-      const [c, f, svcs] = await Promise.all([getComponents(), getFlows(), getServices()]);
+      const [c, f, svcs, envs] = await Promise.all([
+        getComponents(),
+        getFlows(),
+        getServices(),
+        getEnvironments(),
+      ]);
       setComponents(c);
       setFlows(f);
       setServices(svcs);
+      setEnvironments(envs);
     } catch {
       toast.error('Failed to load data');
     } finally {
@@ -68,9 +80,29 @@ export default function Components() {
     }
   }
 
+  async function loadEnvOverridesForComponent(compId: string) {
+    const entries = await Promise.all(
+      environments.map(async (env) => {
+        try {
+          const names = await getEnvNames(env.id);
+          return [env.id, names] as const;
+        } catch {
+          return [env.id, {}] as const;
+        }
+      })
+    );
+    const merged: Record<string, Record<string, string>> = {};
+    for (const [envId, names] of entries) {
+      merged[envId] = names;
+    }
+    setEnvOverrides(merged);
+    return merged;
+  }
+
   function openCreate() {
     setEditingId(null);
     setForm(emptyForm);
+    setEnvOverrides({});
     setShowForm(true);
   }
 
@@ -80,24 +112,44 @@ export default function Components() {
       kind: comp.kind,
       name: comp.name,
       service: comp.service,
-      awsUrl: comp.awsUrl ?? '',
+      awsFunctionName: comp.awsFunctionName ?? '',
       description: comp.description ?? '',
     });
+    setEnvOverrides({});
     setShowForm(true);
+    void loadEnvOverridesForComponent(comp.id);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     try {
+      let savedId: string;
       if (editingId) {
         const updated = await updateComponent(editingId, form);
         setComponents((prev) => prev.map((c) => (c.id === editingId ? updated : c)));
+        savedId = editingId;
         toast.success('Component updated');
       } else {
         const created = await createComponent(form);
         setComponents((prev) => [...prev, created]);
+        savedId = created.id;
         toast.success('Component created');
       }
+
+      // Save per-env name overrides (always, regardless of awsFunctionName template)
+      await Promise.all(
+        environments.map(async (env) => {
+          const envMap = envOverrides[env.id] ?? {};
+          // __pending__ = user-typed value (takes priority over server-loaded value)
+          const overrideName = envMap['__pending__'] ?? envMap[savedId] ?? '';
+          if (overrideName.trim()) {
+            await setEnvName(env.id, savedId, overrideName.trim());
+          } else {
+            await deleteEnvName(env.id, savedId);
+          }
+        })
+      );
+
       setShowForm(false);
     } catch {
       toast.error('Failed to save component');
@@ -161,6 +213,9 @@ export default function Components() {
           editingId={editingId}
           services={services}
           setServices={setServices}
+          environments={environments}
+          envOverrides={envOverrides}
+          setEnvOverrides={setEnvOverrides}
           onSubmit={(e) => { void handleSubmit(e); }}
           onCancel={() => setShowForm(false)}
         />
@@ -220,11 +275,25 @@ interface ComponentFormProps {
   editingId: string | null;
   services: string[];
   setServices: (s: string[]) => void;
+  environments: Environment[];
+  envOverrides: Record<string, Record<string, string>>;
+  setEnvOverrides: (v: Record<string, Record<string, string>>) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
 }
 
-function ComponentForm({ form, setForm, editingId, services, setServices, onSubmit, onCancel }: ComponentFormProps) {
+function ComponentForm({
+  form,
+  setForm,
+  editingId,
+  services,
+  setServices,
+  environments,
+  envOverrides,
+  setEnvOverrides,
+  onSubmit,
+  onCancel,
+}: ComponentFormProps) {
   const [addingService, setAddingService] = useState(false);
   const [newServiceName, setNewServiceName] = useState('');
 
@@ -255,6 +324,27 @@ function ComponentForm({ form, setForm, editingId, services, setServices, onSubm
       setForm({ ...form, service: val });
       setAddingService(false);
     }
+  }
+
+  // The form always stores user input under '__pending__' so it is consistent
+  // across both create and edit flows. The parent handleSubmit reads '__pending__'
+  // as a fallback when the real compId key is absent.
+  function setEnvOverrideName(envId: string, name: string) {
+    setEnvOverrides({
+      ...envOverrides,
+      [envId]: {
+        ...(envOverrides[envId] ?? {}),
+        __pending__: name,
+      },
+    });
+  }
+
+  function getEnvOverrideName(envId: string): string {
+    const envMap = envOverrides[envId] ?? {};
+    // Prefer user input (__pending__); fall back to server-loaded value keyed by compId
+    if (envMap['__pending__'] !== undefined) return envMap['__pending__'];
+    if (editingId && envMap[editingId] !== undefined) return envMap[editingId];
+    return '';
   }
 
   const selectValue = addingService ? '__new__' : form.service;
@@ -350,17 +440,43 @@ function ComponentForm({ form, setForm, editingId, services, setServices, onSubm
 
         <div>
           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-            AWS Console URL
+            Nombre de funcion AWS
           </label>
           <input
-            type="url"
-            value={form.awsUrl}
-            onChange={(e) => setForm({ ...form, awsUrl: e.target.value })}
-            placeholder="https://console.aws.amazon.com/..."
-            className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            type="text"
+            value={form.awsFunctionName}
+            onChange={(e) => setForm({ ...form, awsFunctionName: e.target.value })}
+            placeholder="purchase-order-v2-{env} o nombre-especifico"
+            className="w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
           />
+          <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+            Opcional. Usa <code className="font-mono bg-gray-100 dark:bg-gray-700 px-1 rounded">{'{env}'}</code> para reemplazar con el envKey del entorno. Los nombres por entorno tienen prioridad.
+          </p>
         </div>
       </div>
+
+      {/* Per-environment name overrides (priority over awsFunctionName template) */}
+      {environments.length > 0 && (
+        <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2 bg-gray-50 dark:bg-gray-800">
+          <p className="text-xs font-medium text-gray-600 dark:text-gray-400 mb-2">
+            Nombres por entorno
+          </p>
+          {environments.map((env) => (
+            <div key={env.id} className="flex items-center gap-3">
+              <span className="text-xs font-mono text-gray-500 dark:text-gray-400 w-20 shrink-0">
+                {env.envKey}
+              </span>
+              <input
+                type="text"
+                value={getEnvOverrideName(env.id)}
+                onChange={(e) => setEnvOverrideName(env.id, e.target.value)}
+                placeholder={`Nombre en ${env.name}`}
+                className="flex-1 rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 px-2 py-1.5 text-xs text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       <div>
         <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
@@ -491,17 +607,6 @@ function ComponentCard({ component, badgeClass, icon, onEdit, onDelete }: Compon
       </div>
 
       <div className="flex items-center gap-2 ml-4 flex-shrink-0">
-        {component.awsUrl && (
-          <a
-            href={component.awsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="p-1.5 text-gray-400 hover:text-blue-500 transition-colors"
-            title="Open in AWS Console"
-          >
-            <ExternalLink size={15} />
-          </a>
-        )}
         <button
           onClick={() => onEdit(component)}
           className="p-1.5 text-gray-400 hover:text-blue-500 transition-colors"

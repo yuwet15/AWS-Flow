@@ -1,6 +1,8 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Layers, ExternalLink } from 'lucide-react';
 import type { AWSComponent } from '../../types';
+import { useEnv } from '../../App';
+import { resolveAwsFunctionName, buildAwsUrl } from '../../utils/buildAwsUrl';
 
 interface SqsNodeData {
   component?: AWSComponent;
@@ -10,6 +12,17 @@ interface SqsNodeData {
 export function SqsNode({ data, selected }: NodeProps) {
   const nodeData = data as SqsNodeData;
   const component = nodeData.component;
+  const { activeEnv, envOverrides } = useEnv();
+
+  const resolvedUrl =
+    activeEnv && component
+      ? buildAwsUrl(
+          resolveAwsFunctionName(component, activeEnv, envOverrides),
+          component.kind,
+          activeEnv.awsRegion,
+          activeEnv.awsAccountId
+        )
+      : '';
 
   return (
     <div
@@ -30,13 +43,13 @@ export function SqsNode({ data, selected }: NodeProps) {
               {component?.name ?? 'SQS Queue'}
             </span>
           </div>
-          {component?.awsUrl && (
+          {resolvedUrl && (
             <a
-              href={component.awsUrl}
+              href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="nodrag text-yellow-700 dark:text-yellow-200 hover:text-yellow-900 dark:hover:text-yellow-100 flex items-center"
-              title={`Abrir en AWS Console: ${component.awsUrl}`}
+              title={`Abrir en AWS Console: ${resolvedUrl}`}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >

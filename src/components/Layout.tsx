@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Sun, Moon, GitBranch } from 'lucide-react';
-import { useDarkMode } from '../App';
+import { Sun, Moon, GitBranch, Globe } from 'lucide-react';
+import { useDarkMode, useEnv } from '../App';
+import { updateConfig, getConfig } from '../api';
 
 interface LayoutProps {
   children: ReactNode;
@@ -9,6 +10,7 @@ interface LayoutProps {
 
 export default function Layout({ children }: LayoutProps) {
   const { dark, toggleDark } = useDarkMode();
+  const { environments, activeEnv, activeEnvId, setActiveEnvId } = useEnv();
 
   const navLinkClass = ({ isActive }: { isActive: boolean }): string => {
     const base =
@@ -17,6 +19,17 @@ export default function Layout({ children }: LayoutProps) {
       ? `${base} bg-blue-600 text-white`
       : `${base} text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800`;
   };
+
+  async function handleEnvChange(id: string) {
+    const resolved = id === '' ? null : id;
+    setActiveEnvId(resolved);
+    try {
+      const cfg = await getConfig();
+      await updateConfig({ ...cfg, activeEnvironmentId: resolved });
+    } catch {
+      // Non-critical — local state already updated
+    }
+  }
 
   return (
     <div className="min-h-screen flex flex-col dark:bg-gray-950">
@@ -42,6 +55,23 @@ export default function Layout({ children }: LayoutProps) {
             </NavLink>
           </nav>
 
+          <div className="flex items-center gap-2">
+            <Globe size={16} className="text-gray-400 dark:text-gray-500 flex-shrink-0" />
+            <select
+              value={activeEnvId ?? ''}
+              onChange={(e) => { void handleEnvChange(e.target.value); }}
+              className="text-sm rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2 py-1 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              title={activeEnv ? `Active environment: ${activeEnv.name}` : 'No environment selected'}
+            >
+              <option value="">Sin entorno</option>
+              {environments.map((env) => (
+                <option key={env.id} value={env.id}>
+                  {env.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             onClick={toggleDark}
             className="p-2 rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
@@ -52,7 +82,7 @@ export default function Layout({ children }: LayoutProps) {
         </div>
       </header>
 
-      <main className="flex-1 min-w-[1280px]">{children}</main>
+      <main key={activeEnvId ?? 'no-env'} className="flex-1 min-w-[1280px]">{children}</main>
     </div>
   );
 }

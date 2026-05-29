@@ -4,6 +4,16 @@ export type InfraKind = 'client' | 'proxy' | 'apigateway';
 export interface GlobalConfig {
   proxyBaseUrl: string;
   apiGatewayBaseUrl: string;
+  activeEnvironmentId: string | null;
+}
+
+export interface Environment {
+  id: string;
+  name: string;
+  envKey: string;
+  awsRegion: string;
+  awsAccountId: string;
+  createdAt: string;
 }
 
 export interface AWSComponent {
@@ -11,7 +21,7 @@ export interface AWSComponent {
   kind: ComponentKind;
   name: string;
   service: string;
-  awsUrl?: string;
+  awsFunctionName?: string;
   description?: string;
   createdAt: string;
 }

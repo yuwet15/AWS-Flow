@@ -3,6 +3,7 @@ import type {
   AWSComponent,
   Flow,
   FlowSummary,
+  Environment,
 } from './types';
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
@@ -109,4 +110,55 @@ export function createService(name: string): Promise<string[]> {
 
 export function deleteService(name: string): Promise<void> {
   return apiFetch<void>(`/api/services/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
+// Environments
+export function getEnvironments(): Promise<Environment[]> {
+  return apiFetch<Environment[]>('/api/environments');
+}
+
+export function createEnvironment(
+  data: Omit<Environment, 'id' | 'createdAt'>
+): Promise<Environment> {
+  return apiFetch<Environment>('/api/environments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}
+
+export function updateEnvironment(
+  id: string,
+  data: Partial<Omit<Environment, 'id' | 'createdAt'>>
+): Promise<Environment> {
+  return apiFetch<Environment>(`/api/environments/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteEnvironment(id: string): Promise<void> {
+  return apiFetch<void>(`/api/environments/${id}`, { method: 'DELETE' });
+}
+
+// Env-names (per-environment component name overrides)
+export function getEnvNames(envId: string): Promise<Record<string, string>> {
+  return apiFetch<Record<string, string>>(`/api/env-names/${envId}`);
+}
+
+export function setEnvName(
+  envId: string,
+  compId: string,
+  name: string
+): Promise<void> {
+  return apiFetch<void>(`/api/env-names/${envId}/${compId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteEnvName(envId: string, compId: string): Promise<void> {
+  return apiFetch<void>(`/api/env-names/${envId}/${compId}`, { method: 'DELETE' });
 }

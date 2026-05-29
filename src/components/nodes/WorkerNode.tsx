@@ -1,6 +1,8 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Settings, ExternalLink } from 'lucide-react';
 import type { AWSComponent } from '../../types';
+import { useEnv } from '../../App';
+import { resolveAwsFunctionName, buildAwsUrl } from '../../utils/buildAwsUrl';
 
 interface WorkerNodeData {
   component?: AWSComponent;
@@ -10,6 +12,17 @@ interface WorkerNodeData {
 export function WorkerNode({ data, selected }: NodeProps) {
   const nodeData = data as WorkerNodeData;
   const component = nodeData.component;
+  const { activeEnv, envOverrides } = useEnv();
+
+  const resolvedUrl =
+    activeEnv && component
+      ? buildAwsUrl(
+          resolveAwsFunctionName(component, activeEnv, envOverrides),
+          component.kind,
+          activeEnv.awsRegion,
+          activeEnv.awsAccountId
+        )
+      : '';
 
   return (
     <div
@@ -30,13 +43,13 @@ export function WorkerNode({ data, selected }: NodeProps) {
               {component?.name ?? 'Worker'}
             </span>
           </div>
-          {component?.awsUrl && (
+          {resolvedUrl && (
             <a
-              href={component.awsUrl}
+              href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="nodrag text-orange-600 dark:text-orange-300 hover:text-orange-800 dark:hover:text-orange-100 flex items-center"
-              title={`Abrir en AWS Console: ${component.awsUrl}`}
+              title={`Abrir en AWS Console: ${resolvedUrl}`}
               onClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
             >

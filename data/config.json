@@ -1,4 +1,5 @@
 {
   "proxyBaseUrl": "",
-  "apiGatewayBaseUrl": ""
+  "apiGatewayBaseUrl": "",
+  "activeEnvironmentId": ""
 }

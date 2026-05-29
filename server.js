@@ -22,10 +22,18 @@ const CONFIG_FILE = join(DATA_DIR, 'config.json');
 const COMPONENTS_FILE = join(DATA_DIR, 'components.json');
 const FLOWS_FILE = join(DATA_DIR, 'flows.json');
 const SERVICES_FILE = join(DATA_DIR, 'services.json');
+const ENVIRONMENTS_FILE = join(DATA_DIR, 'environments.json');
+const ENV_NAMES_DIR = join(DATA_DIR, 'env-names');
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function ensureDir(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
   }
 }
 
@@ -44,10 +52,12 @@ function writeJson(filePath, data) {
 }
 
 ensureDataDir();
-initFile(CONFIG_FILE, { proxyBaseUrl: '', apiGatewayBaseUrl: '' });
+ensureDir(ENV_NAMES_DIR);
+initFile(CONFIG_FILE, { proxyBaseUrl: '', apiGatewayBaseUrl: '', activeEnvironmentId: null });
 initFile(COMPONENTS_FILE, []);
 initFile(FLOWS_FILE, []);
 initFile(SERVICES_FILE, []);
+initFile(ENVIRONMENTS_FILE, []);
 
 // Config routes
 app.get('/api/config', (req, res) => {
@@ -72,7 +82,20 @@ app.put('/api/config', (req, res) => {
 // Components routes
 app.get('/api/components', (req, res) => {
   try {
-    const components = readJson(COMPONENTS_FILE);
+    let components = readJson(COMPONENTS_FILE);
+    // Lazy migration: awsUrl → awsFunctionName
+    let dirty = false;
+    components = components.map((c) => {
+      if (c.awsUrl !== undefined && c.awsFunctionName === undefined) {
+        const { awsUrl, ...rest } = c;
+        dirty = true;
+        return { ...rest, awsFunctionName: awsUrl };
+      }
+      return c;
+    });
+    if (dirty) {
+      writeJson(COMPONENTS_FILE, components);
+    }
     res.json(components);
   } catch (err) {
     res.status(500).json({ error: 'Failed to read components' });
@@ -238,6 +261,112 @@ app.delete('/api/services/:name', (req, res) => {
     writeJson(SERVICES_FILE, filtered);
     res.status(204).send();
   } catch { res.status(500).json({ error: 'Failed to delete service' }); }
+});
+
+// Environments routes
+app.get('/api/environments', (req, res) => {
+  try {
+    res.json(readJson(ENVIRONMENTS_FILE));
+  } catch {
+    res.status(500).json({ error: 'Failed to read environments' });
+  }
+});
+
+app.post('/api/environments', (req, res) => {
+  try {
+    const environments = readJson(ENVIRONMENTS_FILE);
+    const { name, envKey, awsRegion, awsAccountId } = req.body;
+    if (!name || !envKey || !awsRegion || !awsAccountId) {
+      return res.status(400).json({ error: 'name, envKey, awsRegion, awsAccountId required' });
+    }
+    const newEnv = {
+      id: crypto.randomUUID(),
+      name,
+      envKey,
+      awsRegion,
+      awsAccountId,
+      createdAt: new Date().toISOString(),
+    };
+    environments.push(newEnv);
+    writeJson(ENVIRONMENTS_FILE, environments);
+    // Create empty env-names file for this environment
+    const envNamesFile = join(ENV_NAMES_DIR, `${newEnv.id}.json`);
+    writeJson(envNamesFile, {});
+    res.status(201).json(newEnv);
+  } catch {
+    res.status(500).json({ error: 'Failed to create environment' });
+  }
+});
+
+app.put('/api/environments/:id', (req, res) => {
+  try {
+    const environments = readJson(ENVIRONMENTS_FILE);
+    const index = environments.findIndex((e) => e.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Environment not found' });
+    environments[index] = { ...environments[index], ...req.body, id: req.params.id };
+    writeJson(ENVIRONMENTS_FILE, environments);
+    res.json(environments[index]);
+  } catch {
+    res.status(500).json({ error: 'Failed to update environment' });
+  }
+});
+
+app.delete('/api/environments/:id', (req, res) => {
+  try {
+    const environments = readJson(ENVIRONMENTS_FILE);
+    const index = environments.findIndex((e) => e.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: 'Environment not found' });
+    environments.splice(index, 1);
+    writeJson(ENVIRONMENTS_FILE, environments);
+    // Clean up env-names file
+    const envNamesFile = join(ENV_NAMES_DIR, `${req.params.id}.json`);
+    if (fs.existsSync(envNamesFile)) {
+      fs.unlinkSync(envNamesFile);
+    }
+    res.status(204).send();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete environment' });
+  }
+});
+
+// Env-names routes
+app.get('/api/env-names/:envId', (req, res) => {
+  try {
+    const envNamesFile = join(ENV_NAMES_DIR, `${req.params.envId}.json`);
+    if (!fs.existsSync(envNamesFile)) {
+      return res.json({});
+    }
+    res.json(readJson(envNamesFile));
+  } catch {
+    res.status(500).json({ error: 'Failed to read env-names' });
+  }
+});
+
+app.put('/api/env-names/:envId/:compId', (req, res) => {
+  try {
+    const envNamesFile = join(ENV_NAMES_DIR, `${req.params.envId}.json`);
+    const names = fs.existsSync(envNamesFile) ? readJson(envNamesFile) : {};
+    const { name } = req.body;
+    if (typeof name !== 'string') return res.status(400).json({ error: 'name required' });
+    names[req.params.compId] = name;
+    writeJson(envNamesFile, names);
+    res.json({ envId: req.params.envId, compId: req.params.compId, name });
+  } catch {
+    res.status(500).json({ error: 'Failed to set env-name' });
+  }
+});
+
+app.delete('/api/env-names/:envId/:compId', (req, res) => {
+  try {
+    const envNamesFile = join(ENV_NAMES_DIR, `${req.params.envId}.json`);
+    if (!fs.existsSync(envNamesFile)) return res.status(204).send();
+    const names = readJson(envNamesFile);
+    delete names[req.params.compId];
+    writeJson(envNamesFile, names);
+    res.status(204).send();
+  } catch {
+    res.status(500).json({ error: 'Failed to delete env-name' });
+  }
 });
 
 app.listen(PORT, () => {

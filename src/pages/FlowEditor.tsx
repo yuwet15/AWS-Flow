@@ -40,6 +40,8 @@ import {
 
 import { getFlow, getComponents, getConfig, updateFlow } from '../api';
 import type { Flow, FlowNode, FlowEdge, AWSComponent, GlobalConfig, InfraKind } from '../types';
+import { useEnv } from '../App';
+import { resolveAwsFunctionName, buildAwsUrl } from '../utils/buildAwsUrl';
 import { ClientNode } from '../components/nodes/ClientNode';
 import { ProxyNode } from '../components/nodes/ProxyNode';
 import { ApiGatewayNode } from '../components/nodes/ApiGatewayNode';
@@ -167,9 +169,11 @@ export default function FlowEditor() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
+  const { activeEnv, envOverrides } = useEnv();
+
   const [flow, setFlow] = useState<Flow | null>(null);
   const [components, setComponents] = useState<AWSComponent[]>([]);
-  const [config, setConfig] = useState<GlobalConfig>({ proxyBaseUrl: '', apiGatewayBaseUrl: '' });
+  const [config, setConfig] = useState<GlobalConfig>({ proxyBaseUrl: '', apiGatewayBaseUrl: '', activeEnvironmentId: null });
   const [loading, setLoading] = useState(true);
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
@@ -638,19 +642,29 @@ export default function FlowEditor() {
                   {selectedComponentNode.service}
                 </p>
               )}
-              {selectedComponentNode.awsUrl ? (
-                <a
-                  href={selectedComponentNode.awsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  <ExternalLink size={12} />
-                  Abrir en AWS Console
-                </a>
-              ) : (
-                <p className="text-xs text-gray-400 italic">Sin URL de consola</p>
-              )}
+              {(() => {
+                const resolvedUrl = activeEnv
+                  ? buildAwsUrl(
+                      resolveAwsFunctionName(selectedComponentNode, activeEnv, envOverrides),
+                      selectedComponentNode.kind,
+                      activeEnv.awsRegion,
+                      activeEnv.awsAccountId
+                    )
+                  : '';
+                return resolvedUrl ? (
+                  <a
+                    href={resolvedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    <ExternalLink size={12} />
+                    Abrir en AWS Console
+                  </a>
+                ) : (
+                  <p className="text-xs text-gray-400 italic">Sin URL de consola</p>
+                );
+              })()}
             </div>
           )}
           <ReactFlow
